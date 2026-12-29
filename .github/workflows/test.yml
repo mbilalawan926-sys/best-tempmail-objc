@@ -1,0 +1,44 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: swift build --build-tests
+      - name: tests against the mock API
+        run: |
+          python3 Tests/mock_server.py 8765 &
+          for i in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:8765/__mock/requests && break; sleep 1; done  # wait until the mock answers
+          swift test
+
+  live:
+    name: live API
+    runs-on: macos-latest
+    # A pull request from a fork cannot read secrets, so this would skip and go green.
+    if: github.event_name != 'pull_request'
+    steps:
+      - uses: actions/checkout@v5
+      # A missing secret must fail loudly, not skip and report success.
+      - name: the secret must be present
+        env:
+          BTM_API_KEY: ${{ secrets.BEST_TEMPMAIL_KEY }}
+        run: |
+          if [ -z "$BTM_API_KEY" ]; then
+            echo "::error::BEST_TEMPMAIL_KEY is not set on this repository. Add it under Settings, Secrets and variables, Actions."
+            exit 1
+          fi
+      - name: live check
+        env:
+          BTM_API_KEY: ${{ secrets.BEST_TEMPMAIL_KEY }}
+        run: |
+          swift build
+          clang -fobjc-arc -fmodules -framework Foundation -I Sources/BestTempMailObjC/include \
+            Sources/BestTempMailObjC/*.m Tests/LiveCheck.m -o live-check
+          ./live-check
